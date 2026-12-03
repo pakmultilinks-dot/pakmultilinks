@@ -1,0 +1,28 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"main": ".open-next/worker.js",
+	"name": "pakmultilinks-test",
+	"compatibility_date": "2025-12-01",
+	"compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+	"assets": {
+		"directory": ".open-next/assets",
+		"binding": "ASSETS"
+	},
+	"services": [
+		{
+			// Self-reference service binding, the service name must match the worker name
+			// see https://opennext.js.org/cloudflare/caching
+			"binding": "WORKER_SELF_REFERENCE",
+			"service": "pakmultilinks-test"
+		}
+	],
+	"r2_buckets": [
+		// OpenNext incremental cache (ISR page cache) in R2.
+		// This is a separate bucket from "pakmultilinks-images" (product photos).
+		// Create it before deploying: wrangler r2 bucket create pakmultilinks-test-opennext-cache
+		{
+			"binding": "NEXT_INC_CACHE_R2_BUCKET",
+			"bucket_name": "pakmultilinks-test-opennext-cache"
+		}
+	]
+}

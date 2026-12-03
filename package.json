@@ -14,6 +14,9 @@
     "db:seed": "tsx prisma/seed.ts",
     "db:prepare:legacy": "node scripts/prepare-database.mjs",
     "db:local": "node scripts/local-database.mjs",
+    "cf:build": "opennextjs-cloudflare build",
+    "cf:preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
+    "cf:deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
     "test:admin": "node scripts/verify-admin.mjs",
     "test:storefront": "playwright test"
   },

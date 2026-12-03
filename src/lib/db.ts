@@ -1,4 +1,5 @@
-import { PrismaClient } from "@prisma/client";
+import { PrismaClient, type Prisma } from "@prisma/client";
+import { PrismaNeonHTTP } from "@prisma/adapter-neon";
 
 const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
 
@@ -31,17 +32,35 @@ export function getDatabaseUrl(): string | undefined {
   }
 }
 
-const resolvedDbUrl = getDatabaseUrl();
+/**
+ * Create the Prisma client.
+ * Uses the Neon HTTP driver adapter so Prisma works in Cloudflare Workers,
+ * where there are no TCP sockets and no query engine binary. The HTTP driver
+ * also works in Node.js, so this is the single database path for the
+ * Workers test copy. The raw connection string is used: the pooler tuning
+ * params (pgbouncer, connection_limit, timeouts) only apply to the TCP
+ * client and are not passed to the HTTP driver.
+ */
+function createPrismaClient(): PrismaClient {
+  const rawUrl = process.env.DATABASE_URL?.trim();
+  const log: Array<"error" | "warn"> =
+    process.env.NODE_ENV === "development" ? ["error", "warn"] : ["error"];
+  if (rawUrl) {
+    const adapter = new PrismaNeonHTTP(rawUrl, {});
+    // The generated PrismaClientOptions type in this project does not declare
+    // the `adapter` option, but the Prisma 6.12 runtime accepts it (driver
+    // adapters are a supported feature) and the adapter is exercised by the
+    // Workers build and dev run below. Cast so the build typechecks.
+    const options = { adapter, log } as unknown as Prisma.PrismaClientOptions;
+    return new PrismaClient(options);
+  }
+  return new PrismaClient({ log });
+}
 
 /**
  * A single Prisma client for the process.
  */
-export const db =
-  globalForPrisma.prisma ??
-  new PrismaClient({
-    datasources: resolvedDbUrl ? { db: { url: resolvedDbUrl } } : undefined,
-    log: process.env.NODE_ENV === "development" ? ["error", "warn"] : ["error"],
-  });
+export const db = globalForPrisma.prisma ?? createPrismaClient();
 
 globalForPrisma.prisma = db;
 

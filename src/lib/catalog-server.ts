@@ -228,31 +228,53 @@ let tissueCraftPromise: Promise<void> | undefined;
 export function ensureTissueCraftProducts() {
   if (!isDatabaseConfigured) return Promise.resolve();
   tissueCraftPromise ??= (async () => {
-    const brand = await db.brand.upsert({
-      where: { slug: "tissue-craft" },
-      update: {},
-      create: { name: "Tissue Craft", slug: "tissue-craft", logoUrl: "/images/brands/tissue-craft.jpg", isActive: true },
-    });
+    // Find-then-create instead of upsert: the Neon HTTP driver used by the
+    // Workers test copy does not support transactions, and Prisma upsert
+    // needs one. The create is guarded against a concurrent create (P2002).
+    let brand = await db.brand.findUnique({ where: { slug: "tissue-craft" }, select: { id: true } });
+    if (!brand) {
+      try {
+        brand = await db.brand.create({ data: { name: "Tissue Craft", slug: "tissue-craft", logoUrl: "/images/brands/tissue-craft.jpg", isActive: true }, select: { id: true } });
+      } catch (error: any) {
+        if (error?.code === "P2002") {
+          brand = await db.brand.findUnique({ where: { slug: "tissue-craft" }, select: { id: true } });
+        } else {
+          throw error;
+        }
+      }
+    }
+    if (!brand) return;
     for (const item of TISSUE_CRAFT_PRODUCTS) {
       const category = await db.category.findUnique({ where: { slug: item.categorySlug }, select: { id: true } });
       if (!category) continue;
-      const product = await db.product.upsert({
-        where: { slug: item.slug },
-        update: {},
-        create: {
-          name: item.name,
-          slug: item.slug,
-          sku: item.slug,
-          shortDescription: item.shortDescription,
-          description: item.description,
-          price: 0,
-          priceOnRequest: true,
-          minimumOrderCartons: 1,
-          status: "ACTIVE",
-          categoryId: category.id,
-          brandId: brand.id,
-        },
-      });
+      let product = await db.product.findUnique({ where: { slug: item.slug }, select: { id: true } });
+      if (!product) {
+        try {
+          product = await db.product.create({
+            data: {
+              name: item.name,
+              slug: item.slug,
+              sku: item.slug,
+              shortDescription: item.shortDescription,
+              description: item.description,
+              price: 0,
+              priceOnRequest: true,
+              minimumOrderCartons: 1,
+              status: "ACTIVE",
+              categoryId: category.id,
+              brandId: brand.id,
+            },
+            select: { id: true },
+          });
+        } catch (error: any) {
+          if (error?.code === "P2002") {
+            product = await db.product.findUnique({ where: { slug: item.slug }, select: { id: true } });
+          } else {
+            throw error;
+          }
+        }
+      }
+      if (!product) continue;
       const existingImage = await db.productImage.findFirst({ where: { productId: product.id }, select: { id: true } });
       if (!existingImage) {
         await db.productImage.create({ data: { productId: product.id, url: item.imageUrl, alt: item.name, sortOrder: 0 } });

@@ -330,11 +330,16 @@ export function ensureNozomiProductPhotos() {
           await db.productImage.update({ where: { id: existing.id }, data: { url: item.imageUrl, alt: item.name } });
         }
         // Variant images override the product image on the product page, so
-        // point them at the new photo too.
-        await db.productVariant.updateMany({
+        // point them at the new photo too. One update per variant instead of
+        // updateMany: the Neon HTTP driver used by the Workers test copy does
+        // not support transactions, and Prisma updateMany needs one.
+        const staleVariants = await db.productVariant.findMany({
           where: { productId: product.id, imageUrl: { not: item.imageUrl } },
-          data: { imageUrl: item.imageUrl },
+          select: { id: true },
         });
+        for (const variant of staleVariants) {
+          await db.productVariant.update({ where: { id: variant.id }, data: { imageUrl: item.imageUrl } });
+        }
       }
     }
   })().catch((error) => { nozomiPhotoPromise = undefined; throw error; });

@@ -25,7 +25,9 @@ const aiBots = [
 
 export default function robots(): MetadataRoute.Robots {
   const origin = getSiteOrigin();
-  if (!isPublicSiteConfigured()) {
+  // The test copy on workers.dev must never be indexed; only the
+  // production domain gets the full allow rules.
+  if (!isPublicSiteConfigured() || origin.includes(".workers.dev")) {
     return { rules: [{ userAgent: "*", disallow: "/" }] };
   }
 

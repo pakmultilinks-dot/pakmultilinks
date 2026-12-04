@@ -317,28 +317,46 @@ let nozomiPhotoPromise: Promise<void> | undefined;
 export function ensureNozomiProductPhotos() {
   if (!isDatabaseConfigured) return Promise.resolve();
   nozomiPhotoPromise ??= (async () => {
+    // Batched reads: the per-item N+1 queries issued one fetch subrequest per
+    // query, and 24 photo items blew past the Workers 50-subrequest limit in
+    // a single invocation. Read everything once, match in memory, and only
+    // write the rows that actually differ.
+    const allProducts = await db.product.findMany({ select: { id: true, name: true } });
+    const allImages = await db.productImage.findMany({
+      orderBy: { sortOrder: "asc" },
+      select: { id: true, productId: true, url: true },
+    });
+    const allVariants = await db.productVariant.findMany({
+      select: { id: true, productId: true, imageUrl: true },
+    });
+    const firstImageByProduct = new Map<string, { id: string; url: string }>();
+    for (const image of allImages) {
+      if (!firstImageByProduct.has(image.productId)) {
+        firstImageByProduct.set(image.productId, { id: image.id, url: image.url });
+      }
+    }
+    const variantsByProduct = new Map<string, { id: string; imageUrl: string | null }[]>();
+    for (const variant of allVariants) {
+      const list = variantsByProduct.get(variant.productId) ?? [];
+      list.push({ id: variant.id, imageUrl: variant.imageUrl });
+      variantsByProduct.set(variant.productId, list);
+    }
     for (const item of NOZOMI_PHOTO_UPDATES) {
-      const products = await db.product.findMany({
-        where: { name: { startsWith: item.name, mode: "insensitive" } },
-        select: { id: true },
-      });
+      const needle = item.name.toLowerCase();
+      const products = allProducts.filter((p) => p.name.toLowerCase().startsWith(needle));
       for (const product of products) {
-        const existing = await db.productImage.findFirst({ where: { productId: product.id }, orderBy: { sortOrder: "asc" }, select: { id: true, url: true } });
+        const existing = firstImageByProduct.get(product.id);
         if (!existing) {
           await db.productImage.create({ data: { productId: product.id, url: item.imageUrl, alt: item.name, sortOrder: 0 } });
         } else if (existing.url !== item.imageUrl) {
           await db.productImage.update({ where: { id: existing.id }, data: { url: item.imageUrl, alt: item.name } });
         }
         // Variant images override the product image on the product page, so
-        // point them at the new photo too. One update per variant instead of
-        // updateMany: the Neon HTTP driver used by the Workers test copy does
-        // not support transactions, and Prisma updateMany needs one.
-        const staleVariants = await db.productVariant.findMany({
-          where: { productId: product.id, imageUrl: { not: item.imageUrl } },
-          select: { id: true },
-        });
-        for (const variant of staleVariants) {
-          await db.productVariant.update({ where: { id: variant.id }, data: { imageUrl: item.imageUrl } });
+        // point them at the new photo too.
+        for (const variant of variantsByProduct.get(product.id) ?? []) {
+          if (variant.imageUrl !== item.imageUrl) {
+            await db.productVariant.update({ where: { id: variant.id }, data: { imageUrl: item.imageUrl } });
+          }
         }
       }
     }

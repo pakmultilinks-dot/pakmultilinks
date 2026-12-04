@@ -367,8 +367,9 @@ export function ensureNozomiProductPhotos() {
 export async function listPublicProducts(): Promise<Product[]> {
   if (!isDatabaseConfigured) return developmentProducts;
   try {
-    await ensureTissueCraftProducts();
-    await ensureNozomiProductPhotos();
+    // No ensure* sync here: the Tissue Craft products and Nozomi photos are
+    // one-time data migrations already applied in the database. Running them
+    // on every read cost many Neon round trips per cold start in Workers.
     const rows = await withDatabaseRetry(() =>
       db.product.findMany({
         where: {
@@ -392,8 +393,7 @@ export async function listPublicProducts(): Promise<Product[]> {
 export async function getPublicProduct(slug: string): Promise<Product | undefined> {
   if (!isDatabaseConfigured) return getDevelopmentProduct(slug);
   try {
-    await ensureTissueCraftProducts();
-    await ensureNozomiProductPhotos();
+    // No ensure* sync here: see listPublicProducts for why.
     const row = await withDatabaseRetry(() =>
       db.product.findFirst({
         where: {

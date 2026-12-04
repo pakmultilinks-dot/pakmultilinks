@@ -7,6 +7,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { PublicDealBanner } from "@/lib/deals";
 
 const ROTATION_DELAY = 5_000;
+const TRANSITION_MS = 700;
 
 // Hero banners live inside this repo (public/hero and public/hero-original),
 // so the slider does not depend on any outside image host.
@@ -16,11 +17,6 @@ function localHero(url: string) {
 function localHeroOriginal(url: string) {
   return url.includes("/hero/") ? `/hero-original/${url.split("/").pop()}` : url;
 }
-// Nozomi keeps its original 1367x558 banner (not remade), so it shows whole
-// with object-contain; the remade 1920x480 banners fill the box with object-cover.
-function isOriginalNozomi(url: string) {
-  return url.toLowerCase().includes("nozomi");
-}
 function subscribeToMotion(callback: () => void) {
   const media = window.matchMedia("(prefers-reduced-motion: reduce)");
   media.addEventListener("change", callback);
@@ -29,25 +25,74 @@ function subscribeToMotion(callback: () => void) {
 
 export function DealsSlider({ deals }: { deals: PublicDealBanner[] }) {
   const [current, setCurrent] = useState(0);
+  const [instant, setInstant] = useState(false);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
   const reducedMotion = useSyncExternalStore(subscribeToMotion, () => window.matchMedia("(prefers-reduced-motion: reduce)").matches, () => true);
   const rotating = !reducedMotion && !hovered && !focused;
-  const active = current % Math.max(1, deals.length);
+  const total = deals.length;
+  // Circular loop: render a clone of the first slide after the last one, so
+  // the auto-advance always moves forward. When the clone is reached, jump
+  // back to the real first slide with no transition (invisible, same image).
+  // Without the clone the wrap slides backwards, which reads as a reverse.
+  const renderDeals = total > 1 ? [...deals, deals[0]] : deals;
+  const active = total === 0 ? 0 : current % total;
 
   useEffect(() => {
-    if (deals.length < 2 || !rotating) return;
+    if (total < 2 || !rotating) return;
     const timer = window.setInterval(() => {
-      if (!document.hidden) setCurrent(index => (index + 1) % deals.length);
+      if (!document.hidden) setCurrent(index => index + 1);
     }, ROTATION_DELAY);
     return () => window.clearInterval(timer);
-  }, [deals.length, rotating]);
+  }, [total, rotating]);
+
+  // After the transition onto the clone finishes, jump back to slide 0
+  // instantly (no transition), so the loop is seamless and always forward.
+  useEffect(() => {
+    if (current !== total || total < 2) return;
+    const timer = window.setTimeout(() => {
+      setInstant(true);
+      setCurrent(0);
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => setInstant(false));
+      });
+    }, TRANSITION_MS);
+    return () => window.clearTimeout(timer);
+  }, [current, total]);
 
   function select(index: number) {
-    setCurrent((index + deals.length) % deals.length);
+    const target = ((index % total) + total) % total;
+    // Jumping from the clone to slide 0 is the same image; do it instantly.
+    if (current === total && target === 0) {
+      setInstant(true);
+      setCurrent(0);
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => setInstant(false));
+      });
+      return;
+    }
+    setCurrent(target);
+  }
+  function goNext() {
+    if (active === total - 1) {
+      setCurrent(total);
+    } else {
+      setCurrent(active + 1);
+    }
+  }
+  function goPrev() {
+    if (active === 0) {
+      setCurrent(total - 1);
+    } else {
+      setCurrent(active - 1);
+    }
   }
   if (!deals.length) return null;
+
+  const slideTransition = instant
+    ? "transition-none"
+    : "transition-transform duration-700 ease-out motion-reduce:transition-none";
 
   return (
     <section className="relative w-full border-b border-line bg-canvas overflow-hidden" aria-label="Featured offers">
@@ -74,19 +119,22 @@ export function DealsSlider({ deals }: { deals: PublicDealBanner[] }) {
           const touch = event.changedTouches[0];
           const dx = touch.clientX - start.x;
           const dy = touch.clientY - start.y;
-          if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy)) select(active + (dx < 0 ? 1 : -1));
+          if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy)) {
+            if (dx < 0) goNext();
+            else goPrev();
+          }
         }}
       >
-        {deals.map((deal, index) => (
+        {renderDeals.map((deal, index) => (
           <Link
-            key={deal.id}
+            key={index === total ? `${deal.id}-clone` : deal.id}
             href={deal.linkUrl}
-            aria-hidden={index !== active}
-            tabIndex={index === active ? 0 : -1}
-            className={`absolute inset-0 block size-full transition-transform duration-700 ease-out motion-reduce:transition-none ${
-              index === active
+            aria-hidden={index !== current}
+            tabIndex={index === current ? 0 : -1}
+            className={`absolute inset-0 block size-full ${slideTransition} ${
+              index === current
                 ? "z-10 translate-x-0"
-                : index > active
+                : index > current
                 ? "pointer-events-none translate-x-full"
                 : "pointer-events-none -translate-x-full"
             }`}
@@ -107,7 +155,7 @@ export function DealsSlider({ deals }: { deals: PublicDealBanner[] }) {
                 />
               </div>
 
-              {/* Desktop banner image (remade 1920x480 version, served from this repo; Nozomi keeps its original, shown whole) */}
+              {/* Desktop banner image (all banners are 1920x480, so they fill the box with object-cover) */}
               <div className="relative size-full hidden md:block">
                 <Image
                   src={localHero(deal.imageUrl)}
@@ -118,7 +166,7 @@ export function DealsSlider({ deals }: { deals: PublicDealBanner[] }) {
                   fetchPriority={index === 0 ? "high" : "low"}
                   unoptimized
                   sizes="(min-width: 768px) 100vw, 1920px"
-                  className={`size-full object-center ${isOriginalNozomi(deal.imageUrl) ? "object-contain" : "object-cover"}`}
+                  className="size-full object-cover object-center"
                 />
               </div>
             </div>
@@ -135,7 +183,7 @@ export function DealsSlider({ deals }: { deals: PublicDealBanner[] }) {
               onClick={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
-                select(active - 1);
+                goPrev();
               }}
               aria-label="Previous offer"
               className="absolute left-1 sm:left-4 top-1/2 z-20 -translate-y-1/2 p-1.5 sm:p-2 text-white/90 hover:text-white hover:scale-110 active:scale-95 transition-all drop-shadow-[0_2px_8px_rgba(0,0,0,0.7)] focus:outline-none"
@@ -147,7 +195,7 @@ export function DealsSlider({ deals }: { deals: PublicDealBanner[] }) {
               onClick={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
-                select(active + 1);
+                goNext();
               }}
               aria-label="Next offer"
               className="absolute right-1 sm:right-4 top-1/2 z-20 -translate-y-1/2 p-1.5 sm:p-2 text-white/90 hover:text-white hover:scale-110 active:scale-95 transition-all drop-shadow-[0_2px_8px_rgba(0,0,0,0.7)] focus:outline-none"

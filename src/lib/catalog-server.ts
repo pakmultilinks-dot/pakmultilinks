@@ -160,16 +160,42 @@ export function inferBrand(name: string, currentBrandName?: string | null): stri
   return currentBrandName || "Pak Multilinks";
 }
 
-// Dead Vercel Blob URLs still stored in the database, mapped to the
-// working local image file so the card photo loads.
-const DEAD_BLOB_IMAGE_FIXES: Record<string, string> = {
-  "https://0zoebkg72rblccp0.public.blob.vercel-storage.com/products/3f9acee4-177a-4e99-90d4-ae14b93eab12.jpg":
-    "/rate-products/germicure-face-mask.jpg",
-};
+// Dead Vercel Blob URLs are still stored in the database and return 404.
+// For those, fall back to the matching local catalog photo by name so the
+// card photo loads. Working image URLs are left untouched.
+function localCatalogImageFor(name: string): string {
+  const tokens = (value: string) =>
+    new Set(
+      value
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, " ")
+        .split(" ")
+        .filter((token) => token.length > 2),
+    );
+  const wanted = tokens(name);
+  let best = "";
+  let bestScore = 0;
+  for (const product of developmentProducts) {
+    if (!product.image || product.image.includes("blob.vercel-storage.com")) continue;
+    let score = 0;
+    for (const token of tokens(product.name)) {
+      if (wanted.has(token)) score += 1;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = product.image;
+    }
+  }
+  return bestScore >= 2 ? best : "";
+}
 
 function mapProduct(row: PublicProductRow): Product {
   const images = row.images
-    .map((image) => DEAD_BLOB_IMAGE_FIXES[image.url] || image.url)
+    .map((image) =>
+      image.url.includes("blob.vercel-storage.com")
+        ? localCatalogImageFor(row.name) || image.url
+        : image.url,
+    )
     .filter(Boolean);
   const image = images[0] || "";
   const taxonomy = inferProductTaxonomy(row.name, row.category);

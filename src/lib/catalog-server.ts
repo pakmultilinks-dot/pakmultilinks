@@ -160,8 +160,17 @@ export function inferBrand(name: string, currentBrandName?: string | null): stri
   return currentBrandName || "Pak Multilinks";
 }
 
+// Dead Vercel Blob URLs still stored in the database, mapped to the
+// working local image file so the card photo loads.
+const DEAD_BLOB_IMAGE_FIXES: Record<string, string> = {
+  "https://0zoebkg72rblccp0.public.blob.vercel-storage.com/products/3f9acee4-177a-4e99-90d4-ae14b93eab12.jpg":
+    "/rate-products/germicure-face-mask.jpg",
+};
+
 function mapProduct(row: PublicProductRow): Product {
-  const images = row.images.map((image) => image.url).filter(Boolean);
+  const images = row.images
+    .map((image) => DEAD_BLOB_IMAGE_FIXES[image.url] || image.url)
+    .filter(Boolean);
   const image = images[0] || "";
   const taxonomy = inferProductTaxonomy(row.name, row.category);
 
